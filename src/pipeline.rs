@@ -281,9 +281,16 @@ impl Pipeline {
     pub fn set_level(&mut self, level: Level) {
         if self.level != level {
             self.level = level;
-            self.has_history = false;
-            self.last_model_at = None;
+            self.reset_history();
         }
+    }
+
+    /// Discards temporal smoothing and forces inference on the next frame, even at
+    /// [`Level::Light`]. Use after a stream discontinuity. The selected level, prepared
+    /// background and allocated buffers are retained.
+    pub fn reset_history(&mut self) {
+        self.has_history = false;
+        self.last_model_at = None;
     }
 
     fn prepare_image(&self, image: &BackgroundImage) -> PreparedImage {
