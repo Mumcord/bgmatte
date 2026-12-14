@@ -129,8 +129,32 @@ fn blur_changes_the_background_and_keeps_the_person() {
 }
 
 #[test]
+fn blur_strength_zero_leaves_the_background_sharp() {
+    for level in [Level::Full, Level::Light] {
+        let (original, out) = run(Background::Blur { strength: 0 }, level, 2);
+        assert_eq!(original, out, "{level:?}");
+    }
+}
+
+#[test]
+fn blur_grows_with_strength() {
+    for level in [Level::Full, Level::Light] {
+        let change = |strength| {
+            let (original, out) = run(Background::Blur { strength }, level, 1);
+            background_change(&original, &out)
+        };
+        let (faint, light, strong) = (change(5), change(25), change(100));
+        assert!(
+            faint > 0.0 && faint < light,
+            "{level:?}: {faint} then {light}"
+        );
+        assert!(light < strong, "{level:?}: {light} then {strong}");
+    }
+}
+
+#[test]
 fn stronger_blur_flattens_more() {
-    let (original, light) = run(Background::Blur { strength: 0 }, Level::Full, 1);
+    let (original, light) = run(Background::Blur { strength: 25 }, Level::Full, 1);
     let (_, strong) = run(Background::Blur { strength: 100 }, Level::Full, 1);
     let flat = |nv12: &[u8]| {
         let (_, bg) = samples();
