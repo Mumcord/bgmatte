@@ -292,3 +292,36 @@ fn rejects_frames_that_do_not_fit() {
         })
     ));
 }
+
+#[test]
+fn discontinuity_forces_a_new_unsmoothed_mask_at_the_same_timestamp() {
+    struct Mask(f32);
+    impl Segmenter for Mask {
+        fn shape(&self) -> ModelShape {
+            ModelShape::Landscape
+        }
+        fn segment(&mut self, _: &[f32], _: Duration, mask: &mut [f32]) -> Result<(), Error> {
+            mask.fill(self.0);
+            Ok(())
+        }
+    }
+    let mut pipeline =
+        Pipeline::new(W as u32, H as u32, Background::Blur { strength: 80 }).expect("pipeline");
+    pipeline.set_level(Level::Light);
+    let render = |p: &mut Pipeline, mask| {
+        let mut pixels = frame();
+        p.process(
+            Frame::nv12(&mut pixels, W as u32, H as u32),
+            Duration::ZERO,
+            &mut Mask(mask),
+        )
+        .expect("process");
+        pixels
+    };
+    let blurred = render(&mut pipeline, 0.0);
+    assert!(blurred != frame());
+    assert!(render(&mut pipeline, 1.0) == blurred);
+    pipeline.reset_history();
+    assert!(render(&mut pipeline, 1.0) == frame());
+    assert_eq!(pipeline.level(), Level::Light);
+}
