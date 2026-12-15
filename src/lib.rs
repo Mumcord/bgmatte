@@ -12,10 +12,11 @@
 //! lighter level when it falls behind).
 //!
 //! ```no_run
+//! # #[cfg(feature = "onnx")]
+//! # fn main() -> Result<(), bgmatte::Error> {
 //! use std::time::Duration;
 //! use bgmatte::{Background, Config, Effects, Frame};
 //!
-//! # fn main() -> Result<(), bgmatte::Error> {
 //! // Load ONNX Runtime from a known place. Without this call, `ORT_DYLIB_PATH` or the
 //! // system's library search path is used.
 //! bgmatte::init_runtime("/opt/onnxruntime/lib/libonnxruntime.so.1.23.2")?;
@@ -30,6 +31,8 @@
 //! )?;
 //! # Ok(())
 //! # }
+//! # #[cfg(not(feature = "onnx"))]
+//! # fn main() {}
 //! ```
 //!
 //! Frames are NV12 (processed in place without conversion, the format most webcams and video
@@ -49,6 +52,30 @@
 //! search path. When it can't be loaded, [`availability`] says why and the models report
 //! [`Error::Unavailable`]; the frames are left as they are. ONNX Runtime 1.23 or newer is
 //! needed; 1.23.2 is tested.
+//!
+//! # Cargo features
+//!
+//! - `onnx` (default): the bundled models run by ONNX Runtime ([`OnnxSegmenter`],
+//!   [`Effects::new`], [`init_runtime`], [`availability`]). Turn it off with
+//!   `default-features = false` when you bring your own [`Segmenter`]: [`Pipeline`],
+//!   [`Effects::with_segmenters`], the background images and the [`LevelController`] stay, and
+//!   neither the `ort` bindings nor the bundled models are built in.
+//!
+#![cfg_attr(
+    feature = "onnx",
+    doc = "[`Effects::new`]: Effects::new",
+    doc = "[`OnnxSegmenter`]: OnnxSegmenter",
+    doc = "[`init_runtime`]: init_runtime",
+    doc = "[`availability`]: availability"
+)]
+// Without the feature these items don't exist here; link to the full documentation instead.
+#![cfg_attr(
+    not(feature = "onnx"),
+    doc = "[`Effects::new`]: https://docs.rs/bgmatte/latest/bgmatte/struct.Effects.html#method.new",
+    doc = "[`OnnxSegmenter`]: https://docs.rs/bgmatte/latest/bgmatte/struct.OnnxSegmenter.html",
+    doc = "[`init_runtime`]: https://docs.rs/bgmatte/latest/bgmatte/fn.init_runtime.html",
+    doc = "[`availability`]: https://docs.rs/bgmatte/latest/bgmatte/fn.availability.html"
+)]
 
 mod background;
 mod color;
@@ -56,8 +83,11 @@ mod effects;
 mod frame;
 mod guided;
 mod level;
+#[cfg(feature = "onnx")]
+mod onnx;
 mod ops;
 mod pipeline;
+#[cfg(feature = "onnx")]
 mod runtime;
 mod segmenter;
 
@@ -65,9 +95,12 @@ pub use background::{Background, BackgroundImage};
 pub use effects::{Config, Effects, Stats};
 pub use frame::{Frame, PixelFormat};
 pub use level::{Level, LevelController, Load, Quality};
+#[cfg(feature = "onnx")]
+pub use onnx::OnnxSegmenter;
 pub use pipeline::Pipeline;
+#[cfg(feature = "onnx")]
 pub use runtime::{availability, init_runtime};
-pub use segmenter::{ModelShape, OnnxSegmenter, Segmenter};
+pub use segmenter::{ModelShape, Segmenter};
 
 /// Everything that can go wrong while setting up or applying a background effect.
 #[derive(Debug, thiserror::Error)]

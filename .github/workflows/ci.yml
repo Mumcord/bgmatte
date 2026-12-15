@@ -67,6 +67,35 @@ jobs:
             exit 1
           fi
 
+  no-default-features:
+    name: Without default features
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy
+
+      - name: Clippy
+        run: cargo clippy --all-targets --no-default-features -- -D warnings
+
+      # The point of turning `onnx` off: the ONNX Runtime bindings stay out of the build.
+      - name: No ONNX Runtime bindings
+        run: |
+          if cargo tree -e normal --no-default-features | grep -qE '[^a-z_-]ort(-sys)? v'; then
+            echo "::error::ort is still built without the onnx feature."
+            exit 1
+          fi
+
+      - name: Tests
+        run: cargo test --no-default-features
+
+      - name: Documentation
+        run: cargo doc --no-deps --no-default-features
+
   msrv:
     name: Minimum Rust version (1.92)
     runs-on: ubuntu-latest
@@ -80,7 +109,9 @@ jobs:
           toolchain: "1.92"
 
       - name: Build everything
-        run: cargo check --all-targets
+        run: |
+          cargo check --all-targets
+          cargo check --all-targets --no-default-features
 
   deny:
     name: Dependency checks

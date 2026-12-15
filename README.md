@@ -67,6 +67,17 @@ The API documentation (`cargo doc --open`) covers the rest.
 
 `Effects` is made of parts you can use directly: a `Pipeline` per frame size that does the work on one frame, a `Segmenter` per `ModelShape` (`OnnxSegmenter`, or your own implementation, for example a recorded mask in tests), and a `LevelController` that turns measured frame times into a `Level`. `Effects::with_segmenters` keeps the level logic but takes your segmenters.
 
+### Without ONNX Runtime
+
+The bundled models sit behind the Cargo feature `onnx`, which is on by default. When you bring your own `Segmenter` (another inference backend, or known masks), turn it off:
+
+```toml
+[dependencies]
+bgmatte = { version = "0.2", default-features = false }
+```
+
+`Pipeline`, `Effects::with_segmenters`, `Segmenter`, `ModelShape`, `Background` and `BackgroundImage`, frames and the quality controller (`Quality`, `Level`, `LevelController`) stay. `OnnxSegmenter`, `Effects::new`, `init_runtime` and `availability` go away, and neither the `ort` bindings nor the two bundled models (about 0.9 MB) are built in. The examples need the feature.
+
 ## Frames
 
 | Format | Layout | How it is processed |
