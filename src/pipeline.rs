@@ -51,9 +51,14 @@ const REMAP_HI: f32 = 0.9;
 /// Temporal smoothing: weight of the new result in still areas, and how fast motion raises it.
 const STILL_WEIGHT: f32 = 0.3;
 const MOTION_GAIN: f32 = 10.0;
-/// Blur sigmas in quarter-resolution pixels for strength 0 and 100 (about 6 and 20 px at 720p).
+/// Blur sigmas in quarter-resolution pixels for the light and the strong blur (about 6 and
+/// 20 px at 720p).
 const BLUR_SIGMA_LIGHT: f32 = 1.5;
 const BLUR_SIGMA_STRONG: f32 = 5.0;
+/// The strength (as a share of 100) where the background is all light blur. Below it the
+/// light blur fades in over the sharp picture, so strength 0 leaves the background as it is;
+/// above it the light blur gives way to the strong one.
+const LIGHT_BLUR_AT: f32 = 0.25;
 /// Light wrap: strongest share of background colour on the person's edge, and the reach of
 /// the wrap in quarter-resolution pixels.
 const WRAP_STRENGTH: f32 = 0.35;
@@ -69,8 +74,33 @@ const MIXED: u8 = 2;
 /// The background as prepared for the current frame size.
 enum Prepared {
     None,
-    Blur { mix: f32 },
+    Blur(BlurMix),
     Image(PreparedImage),
+}
+
+/// How a blur strength is drawn: `veil` 0 keeps the sharp background, 1 shows the blurred
+/// one; `mix` 0 is the light blur, 1 the strong one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BlurMix {
+    veil: f32,
+    mix: f32,
+}
+
+impl BlurMix {
+    /// Strength 0 (the background as it is) to 100 (the strong blur), larger counting as 100.
+    fn of(strength: u8) -> Self {
+        let share = f32::from(strength.min(100)) / 100.0;
+        Self {
+            veil: (share / LIGHT_BLUR_AT).min(1.0),
+            mix: ((share - LIGHT_BLUR_AT) / (1.0 - LIGHT_BLUR_AT)).max(0.0),
+        }
+    }
+
+    /// The background at one pixel: the sharp value veiled by the blurred one (both 0..=255).
+    #[inline]
+    fn background(self, sharp: f32, blurred: f32) -> f32 {
+        sharp + (blurred - sharp) * self.veil
+    }
 }
 
 struct PreparedImage {
@@ -269,9 +299,7 @@ impl Pipeline {
     pub fn set_background(&mut self, background: Background) {
         self.prepared = match &background {
             Background::None => Prepared::None,
-            Background::Blur { strength } => Prepared::Blur {
-                mix: f32::from((*strength).min(100)) / 100.0,
-            },
+            Background::Blur { strength } => Prepared::Blur(BlurMix::of(*strength)),
             Background::Image(image) => Prepared::Image(self.prepare_image(image)),
         };
         self.background = background;
@@ -519,8 +547,10 @@ impl Pipeline {
         let (w4, h4) = (self.w4, self.h4);
         match &self.prepared {
             Prepared::None => {}
-            Prepared::Blur { mix } => {
-                let mix = *mix;
+            // Strength 0 shows the background as it is: nothing to blur.
+            Prepared::Blur(blur) if blur.veil == 0.0 => {}
+            Prepared::Blur(blur) => {
+                let mix = blur.mix;
                 let (w8, h8) = (w4 / 2, h4 / 2);
                 let kernels = (&self.kernel_light, &self.kernel_strong);
                 let scratch = (self.tmp4.as_mut_slice(), self.tmp4b.as_mut_slice());
@@ -666,7 +696,7 @@ impl Pipeline {
                     if class == TRANSPARENT {
                         match &self.prepared {
                             Prepared::None => {}
-                            Prepared::Blur { .. } => {
+                            Prepared::Blur(blur) => {
                                 upsample_row(
                                     &self.bg_y,
                                     bg,
@@ -676,7 +706,7 @@ impl Pipeline {
                                     &mut rows.bg,
                                 );
                                 for (o, b) in out[x0..x1].iter_mut().zip(&rows.bg[x0..x1]) {
-                                    *o = to_u8(b * 255.0);
+                                    *o = to_u8(blur.background(f32::from(*o), b * 255.0));
                                 }
                             }
                             Prepared::Image(image) => {
@@ -694,10 +724,12 @@ impl Pipeline {
                     }
                     match &self.prepared {
                         Prepared::None => {}
-                        Prepared::Blur { .. } => {
+                        Prepared::Blur(blur) => {
                             upsample_row(&self.bg_y, bg, y, (x0, x1), &mut rows.line, &mut rows.bg);
                             for x in x0..x1 {
-                                out[x] = blend(f32::from(out[x]), rows.bg[x] * 255.0, alpha_row[x]);
+                                let sharp = f32::from(out[x]);
+                                let background = blur.background(sharp, rows.bg[x] * 255.0);
+                                out[x] = blend(sharp, background, alpha_row[x]);
                             }
                         }
                         Prepared::Image(image) => {
@@ -747,7 +779,7 @@ impl Pipeline {
                 if class == TRANSPARENT {
                     match &self.prepared {
                         Prepared::None => {}
-                        Prepared::Blur { .. } => {
+                        Prepared::Blur(blur) => {
                             upsample_row(
                                 &self.bg_u,
                                 bg_c,
@@ -765,8 +797,9 @@ impl Pipeline {
                                 &mut rows.c_v,
                             );
                             for cx in c0..c1 {
-                                out[2 * cx] = to_u8(rows.c_u[cx] * 255.0);
-                                out[2 * cx + 1] = to_u8(rows.c_v[cx] * 255.0);
+                                let (u, v) = (f32::from(out[2 * cx]), f32::from(out[2 * cx + 1]));
+                                out[2 * cx] = to_u8(blur.background(u, rows.c_u[cx] * 255.0));
+                                out[2 * cx + 1] = to_u8(blur.background(v, rows.c_v[cx] * 255.0));
                             }
                         }
                         Prepared::Image(image) => {
@@ -786,7 +819,7 @@ impl Pipeline {
                 }
                 match &self.prepared {
                     Prepared::None => {}
-                    Prepared::Blur { .. } => {
+                    Prepared::Blur(blur) => {
                         upsample_row(
                             &self.bg_u,
                             bg_c,
@@ -805,9 +838,9 @@ impl Pipeline {
                         );
                         for cx in c0..c1 {
                             let a = rows.c_alpha[cx];
-                            out[2 * cx] = blend(f32::from(out[2 * cx]), rows.c_u[cx] * 255.0, a);
-                            out[2 * cx + 1] =
-                                blend(f32::from(out[2 * cx + 1]), rows.c_v[cx] * 255.0, a);
+                            let (u, v) = (f32::from(out[2 * cx]), f32::from(out[2 * cx + 1]));
+                            out[2 * cx] = blend(u, blur.background(u, rows.c_u[cx] * 255.0), a);
+                            out[2 * cx + 1] = blend(v, blur.background(v, rows.c_v[cx] * 255.0), a);
                         }
                     }
                     Prepared::Image(image) => {

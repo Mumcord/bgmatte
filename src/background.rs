@@ -20,7 +20,8 @@ pub enum Background {
     None,
     /// Blur the background.
     Blur {
-        /// 0 (light) … 100 (strong); larger values count as 100.
+        /// 0 (the background as it is) … 100 (strong); larger values count as 100. The blur
+        /// fades in over the sharp background up to 25, then grows.
         strength: u8,
     },
     /// Replace the background with a picture. Shared, so switching between a few pictures

@@ -4,6 +4,9 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Changed
+
+- Blur strength 0 now leaves the background sharp: the light blur fades in over the sharp picture up to strength 25, then gives way to the strong blur at 100. Before, 0 was already the light blur (about 6 px at 720p, twice that at the light level).
 ### Added
 
 - `Pipeline::reset_history` clears temporal smoothing and inference timing after discontinuities.
