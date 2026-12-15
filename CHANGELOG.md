@@ -7,6 +7,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ### Added
 
 - Cargo feature `onnx`, on by default. With `default-features = false`, the `ort` bindings and the bundled models are left out of the build; `Pipeline`, `Effects::with_segmenters`, custom `Segmenter`s, background images and the quality controller keep working. `OnnxSegmenter`, `Effects::new`, `init_runtime` and `availability` need the feature. Thanks to @chriexpe for the idea (#5).
+- `Pipeline::with_encoding` and `YuvEncoding` for NV12 frames in BT.601 or BT.709, each in limited or full range, without converting the frames. The model input and background images use the same matrix; `Pipeline::new` stays BT.601 limited range. Thanks to @chriexpe for the idea (#6).
 
 ## [0.2.0] - 2026-12-16
 

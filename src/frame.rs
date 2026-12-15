@@ -4,7 +4,8 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PixelFormat {
     /// NV12: the full-resolution Y plane followed by the half-resolution interleaved U/V plane
-    /// (BT.601 limited range). Processed in place without conversion.
+    /// (BT.601 limited range unless the pipeline was made with another
+    /// [`YuvEncoding`](crate::YuvEncoding)). Processed in place without conversion.
     Nv12,
     /// Packed 8-bit RGB, three bytes per pixel.
     Rgb,

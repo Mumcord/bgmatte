@@ -92,6 +92,7 @@ mod runtime;
 mod segmenter;
 
 pub use background::{Background, BackgroundImage};
+pub use color::YuvEncoding;
 pub use effects::{Config, Effects, Stats};
 pub use frame::{Frame, PixelFormat};
 pub use level::{Level, LevelController, Load, Quality};
