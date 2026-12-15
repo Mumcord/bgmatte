@@ -7,7 +7,7 @@ use crate::background::Background;
 use crate::frame::Frame;
 use crate::level::{Level, LevelController, Load, Quality};
 use crate::pipeline::Pipeline;
-use crate::segmenter::{ModelShape, OnnxSegmenter, Segmenter};
+use crate::segmenter::{ModelShape, Segmenter};
 
 type SegmenterFactory = Box<dyn FnMut(ModelShape) -> Result<Box<dyn Segmenter>, Error> + Send>;
 
@@ -88,11 +88,13 @@ impl std::fmt::Debug for Effects {
 }
 
 impl Effects {
-    /// The effect with the bundled models ([`OnnxSegmenter`]). ONNX Runtime is loaded when the
-    /// first frame needs a model (see [`init_runtime`](crate::init_runtime)).
+    /// The effect with the bundled models ([`OnnxSegmenter`](crate::OnnxSegmenter)). ONNX
+    /// Runtime is loaded when the first frame needs a model (see
+    /// [`init_runtime`](crate::init_runtime)). Needs the feature `onnx`.
+    #[cfg(feature = "onnx")]
     pub fn new(config: Config) -> Self {
         Self::with_segmenters(config, |shape| {
-            Ok(Box::new(OnnxSegmenter::new(shape)?) as Box<dyn Segmenter>)
+            Ok(Box::new(crate::OnnxSegmenter::new(shape)?) as Box<dyn Segmenter>)
         })
     }
 

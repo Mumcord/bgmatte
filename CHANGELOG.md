@@ -4,6 +4,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- Cargo feature `onnx`, on by default. With `default-features = false`, the `ort` bindings and the bundled models are left out of the build; `Pipeline`, `Effects::with_segmenters`, custom `Segmenter`s, background images and the quality controller keep working. `OnnxSegmenter`, `Effects::new`, `init_runtime` and `availability` need the feature. Thanks to @chriexpe for the idea (#5).
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

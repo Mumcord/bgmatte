@@ -27,8 +27,30 @@ include = [
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 log = "0.4"
 # ONNX Runtime is loaded at run time from a library the application provides (see README).
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-23"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-23"], optional = true }
 thiserror = "2"
+
+[features]
+default = ["onnx"]
+# The bundled models run by ONNX Runtime: `OnnxSegmenter`, `Effects::new`, `init_runtime` and
+# `availability`. Without it, the pipeline works with your own `Segmenter` and ort is not built.
+onnx = ["dep:ort"]
+
+[[test]]
+name = "onnx"
+required-features = ["onnx"]
+
+[[test]]
+name = "unavailable"
+required-features = ["onnx"]
+
+[[example]]
+name = "bench"
+required-features = ["onnx"]
+
+[[example]]
+name = "replace_background"
+required-features = ["onnx"]
 
 [package.metadata.docs.rs]
 all-features = true
