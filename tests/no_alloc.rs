@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use bgmatte::{
     Background, BackgroundImage, Frame, Level, ModelShape, Pipeline, PixelFormat, Segmenter,
+    YuvEncoding,
 };
 use common::{H, RectSegmenter, W, frame, rgba_frame};
 
@@ -87,16 +88,19 @@ fn processing_frames_does_not_allocate() {
     ];
     for (background, level, shape) in cases {
         for format in [PixelFormat::Nv12, PixelFormat::Rgba] {
-            let mut buffer = match format {
-                PixelFormat::Nv12 => frame(),
-                _ => rgba_frame(),
-            };
-            let mut pipeline =
-                Pipeline::new(W as u32, H as u32, background.clone()).expect("pipeline");
-            pipeline.set_level(level);
-            let mut segmenter = RectSegmenter(shape);
-            let count = allocations_per_run(&mut pipeline, &mut segmenter, &mut buffer, format);
-            assert_eq!(count, 0, "{level:?} {format:?}");
+            for encoding in [YuvEncoding::Bt601Limited, YuvEncoding::Bt709Full] {
+                let mut buffer = match format {
+                    PixelFormat::Nv12 => frame(),
+                    _ => rgba_frame(),
+                };
+                let mut pipeline =
+                    Pipeline::with_encoding(W as u32, H as u32, background.clone(), encoding)
+                        .expect("pipeline");
+                pipeline.set_level(level);
+                let mut segmenter = RectSegmenter(shape);
+                let count = allocations_per_run(&mut pipeline, &mut segmenter, &mut buffer, format);
+                assert_eq!(count, 0, "{level:?} {format:?} {encoding:?}");
+            }
         }
     }
 }

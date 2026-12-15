@@ -82,11 +82,13 @@ bgmatte = { version = "0.2", default-features = false }
 
 | Format | Layout | How it is processed |
 | --- | --- | --- |
-| NV12 | Y plane, then interleaved U/V at half resolution, BT.601 limited range | In place |
+| NV12 | Y plane, then interleaved U/V at half resolution, BT.601 limited range by default | In place |
 | RGB | 3 bytes per pixel | Converted to NV12, processed, changed pixels converted back |
 | RGBA | 4 bytes per pixel | Like RGB; alpha is left untouched |
 
 Rows must be tightly packed. Both sides must be at least 64 pixels and divisible by 8. Pixels the effect does not change (the person) keep their exact values in every format.
+
+NV12 frames in BT.709 or in full range don't need converting: make the pipeline with `Pipeline::with_encoding(width, height, background, YuvEncoding::Bt709Limited)` (or `Bt601Full`, `Bt709Full`). The effect then works on the frame's own planes, the model gets the right RGB and background images are encoded with the same matrix and range. Transfer function and colour primaries are not converted. `Pipeline::new` and `Effects` use BT.601 limited range.
 
 Feed the frames of one camera in order with their capture timestamps: the temporal smoothing keeps history from frame to frame, and the light level runs the model at 15 fps and reuses its mask in between.
 

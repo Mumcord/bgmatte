@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use crate::Error;
 use crate::background::{Background, BackgroundImage};
-use crate::color::{packed_to_nv12, yuv_to_rgb};
+use crate::color::{Matrix, YuvEncoding, packed_to_nv12};
 use crate::frame::Frame;
 use crate::guided::GuidedFilter;
 use crate::level::Level;
@@ -141,6 +141,8 @@ pub struct Pipeline {
     h4: usize,
     background: Background,
     prepared: Prepared,
+    encoding: YuvEncoding,
+    matrix: Matrix,
     // Quarter-resolution planes (0..=1).
     y4: Vec<f32>,
     u4: Vec<f32>,
@@ -201,12 +203,34 @@ impl Pipeline {
         width >= 64 && height >= 64 && width.is_multiple_of(8) && height.is_multiple_of(8)
     }
 
-    /// Allocates every buffer for `width × height` frames. Starts at [`Level::Full`].
+    /// Allocates every buffer for `width × height` frames. Starts at [`Level::Full`]. NV12
+    /// frames are read as [`YuvEncoding::Bt601Limited`]; see
+    /// [`with_encoding`](Self::with_encoding) for others.
     ///
     /// # Errors
     ///
     /// [`Error::UnsupportedSize`] when [`supports`](Self::supports) is false.
     pub fn new(width: u32, height: u32, background: Background) -> Result<Self, Error> {
+        Self::with_encoding(width, height, background, YuvEncoding::Bt601Limited)
+    }
+
+    /// Like [`new`](Self::new), for NV12 frames in `encoding`.
+    ///
+    /// The effect works on the frame's own Y, U and V values, converts to RGB only at the
+    /// model's small input size and encodes a background image once, when it is set, all with
+    /// the same matrix. Frames are not converted to another encoding; transfer function and
+    /// colour primaries stay as they are. RGB(A) frames are converted with `encoding` on the
+    /// way in and out, so the choice only affects rounding for them.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::UnsupportedSize`] when [`supports`](Self::supports) is false.
+    pub fn with_encoding(
+        width: u32,
+        height: u32,
+        background: Background,
+        encoding: YuvEncoding,
+    ) -> Result<Self, Error> {
         if !Self::supports(width, height) {
             return Err(Error::UnsupportedSize { width, height });
         }
@@ -228,6 +252,8 @@ impl Pipeline {
             h4,
             background: Background::None,
             prepared: Prepared::None,
+            encoding,
+            matrix: Matrix::new(encoding),
             y4: vec![0.0; n4],
             u4: vec![0.0; n4],
             v4: vec![0.0; n4],
@@ -290,6 +316,11 @@ impl Pipeline {
         &self.background
     }
 
+    /// How NV12 frames encode their colours.
+    pub fn encoding(&self) -> YuvEncoding {
+        self.encoding
+    }
+
     /// The current level.
     pub fn level(&self) -> Level {
         self.level
@@ -325,7 +356,7 @@ impl Pipeline {
         let (w, h) = (self.width, self.height);
         let mut nv12 = vec![0u8; w * h * 3 / 2];
         let covered = image.cover(w as u32, h as u32);
-        packed_to_nv12(covered.as_raw(), 3, w, h, &mut nv12);
+        packed_to_nv12(&self.matrix, covered.as_raw(), 3, w, h, &mut nv12);
         let n4 = self.w4 * self.h4;
         let (mut y, mut u, mut v) = (vec![0.0; n4], vec![0.0; n4], vec![0.0; n4]);
         downsample_luma4(&nv12[..w * h], w, h, &mut y);
@@ -391,7 +422,14 @@ impl Pipeline {
             nv12 = vec![0; len];
             original = vec![0; len];
         }
-        packed_to_nv12(pixels, bpp, self.width, self.height, &mut nv12);
+        packed_to_nv12(
+            &self.matrix,
+            pixels,
+            bpp,
+            self.width,
+            self.height,
+            &mut nv12,
+        );
         original.copy_from_slice(&nv12);
         let result = self.process_nv12(&mut nv12, timestamp, segmenter);
         if result.is_ok() {
@@ -453,7 +491,7 @@ impl Pipeline {
                         {
                             continue;
                         }
-                        let rgb = yuv_to_rgb(luma[y * w + x], u, v);
+                        let rgb = self.matrix.yuv_to_rgb(luma[y * w + x], u, v);
                         let i = (y * w + x) * bpp;
                         packed[i..i + 3].copy_from_slice(&rgb);
                     }
@@ -474,14 +512,12 @@ impl Pipeline {
         resize_bilinear(&self.y4, self.w4, self.h4, r, mw, mh);
         resize_bilinear(&self.u4, self.w4, self.h4, g, mw, mh);
         resize_bilinear(&self.v4, self.w4, self.h4, b, mw, mh);
-        // In place: the three planes hold Y, U, V and become R, G, B (BT.601 limited range).
+        // In place: the three planes hold Y, U, V and become R, G, B.
         for i in 0..n {
-            let y = (r[i] * 255.0 - 16.0) * (1.0 / 219.0);
-            let u = (g[i] * 255.0 - 128.0) * (1.0 / 224.0);
-            let v = (b[i] * 255.0 - 128.0) * (1.0 / 224.0);
-            r[i] = (y + 1.402 * v).clamp(0.0, 1.0);
-            g[i] = (y - 0.344_136 * u - 0.714_136 * v).clamp(0.0, 1.0);
-            b[i] = (y + 1.772 * u).clamp(0.0, 1.0);
+            let rgb = self.matrix.yuv_to_rgb_f32(r[i], g[i], b[i], 1.0);
+            r[i] = rgb[0].clamp(0.0, 1.0);
+            g[i] = rgb[1].clamp(0.0, 1.0);
+            b[i] = rgb[2].clamp(0.0, 1.0);
         }
         segmenter.segment(&self.model_in, timestamp, &mut self.model_mask)?;
         self.check_mask();
