@@ -12,13 +12,13 @@ About 8 ms per 720p frame at the full level and under 5 ms at the light level on
 
 Licence: `MIT OR Apache-2.0`. Minimum Rust version: 1.92.
 
-> **Status: 0.1, best effort.** Extracted from [Mumcord](https://github.com/Mumcord/mumcord), where it runs in camera calls. It was measured on few machines; reports are welcome, see [Support](#support).
+> **Status: 0.2, best effort.** Extracted from [Mumcord](https://github.com/Mumcord/mumcord), where it runs in camera calls. It was measured on few machines; reports are welcome, see [Support](#support).
 
 ## Quick start
 
 ```toml
 [dependencies]
-bgmatte = "0.1"
+bgmatte = "0.2"
 ```
 
 bgmatte needs ONNX Runtime at run time, see [ONNX Runtime](#onnx-runtime). Blur the background of every camera frame:
@@ -129,7 +129,7 @@ Most work happens at quarter resolution; only the final blend touches every pixe
 
 ## Limits
 
-- CPU only. GPU execution providers of ONNX Runtime are not used in 0.1.
+- CPU only. GPU execution providers of ONNX Runtime are not used yet.
 - Made for video calls: one or two people near the camera. Several people far from the camera, or no person at all, give weak masks.
 - Frame sides must be divisible by 8; rows can't have padding.
 - RGB and RGBA frames take about twice the time of NV12.
