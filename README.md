@@ -12,13 +12,13 @@ About 8 ms per 720p frame at the full level and under 5 ms at the light level on
 
 Licence: `MIT OR Apache-2.0`. Minimum Rust version: 1.92.
 
-> **Status: 0.2, best effort.** Extracted from [Mumcord](https://github.com/Mumcord/mumcord), where it runs in camera calls. It was measured on few machines; reports are welcome, see [Support](#support).
+> **Status: 0.3, best effort.** Extracted from [Mumcord](https://github.com/Mumcord/mumcord), where it runs in camera calls. It was measured on few machines; reports are welcome, see [Support](#support).
 
 ## Quick start
 
 ```toml
 [dependencies]
-bgmatte = "0.2"
+bgmatte = "0.3"
 ```
 
 bgmatte needs ONNX Runtime at run time, see [ONNX Runtime](#onnx-runtime). Blur the background of every camera frame:
@@ -73,7 +73,7 @@ The bundled models sit behind the Cargo feature `onnx`, which is on by default. 
 
 ```toml
 [dependencies]
-bgmatte = { version = "0.2", default-features = false }
+bgmatte = { version = "0.3", default-features = false }
 ```
 
 `Pipeline`, `Effects::with_segmenters`, `Segmenter`, `ModelShape`, `Background` and `BackgroundImage`, frames and the quality controller (`Quality`, `Level`, `LevelController`) stay. `OnnxSegmenter`, `Effects::new`, `init_runtime` and `availability` go away, and neither the `ort` bindings nor the two bundled models (about 0.9 MB) are built in. The examples need the feature.
