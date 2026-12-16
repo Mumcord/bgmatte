@@ -55,6 +55,10 @@ name = "rten"
 required-features = ["rten"]
 
 [[test]]
+name = "rten_alloc"
+required-features = ["rten"]
+
+[[test]]
 name = "backends"
 required-features = ["onnx", "rten"]
 
