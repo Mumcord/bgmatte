@@ -1,20 +1,26 @@
-//! Time per 720p frame with the real models, per level and background.
+//! Time per 720p frame with the real models, per backend, level and background.
 //!
 //! ```text
-//! cargo run --release --example bench -- [photo]
+//! cargo run --release --example bench --features rten -- [photo]
 //! ```
 //!
-//! Needs ONNX Runtime (`ORT_DYLIB_PATH`, see the README). Prints the median and 90th
-//! percentile per case and the model's share. Without a photo it uses a synthetic picture,
-//! which the model may not see as a person, so the edge work can be missing; pass a 16:9 photo
-//! of a person for realistic numbers.
+//! Measures every backend that is built in: ONNX Runtime with the feature `onnx` (needs
+//! `ORT_DYLIB_PATH`, see the README; skipped with the reason when it can't be loaded) and RTen
+//! with the feature `rten`. Prints the time to load both models, then the median and 90th
+//! percentile per case, the model's share, and how many allocations and bytes one inference
+//! takes through Rust's allocator (ONNX Runtime's own native allocations are not counted).
+//! Without a photo it uses a synthetic picture, which the model may not see as a person, so the
+//! edge work can be missing; pass a 16:9 photo of a person for realistic numbers.
 
+#![cfg_attr(not(any(feature = "onnx", feature = "rten")), allow(unused))]
+
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use bgmatte::{
-    Background, BackgroundImage, Error, Frame, Level, ModelShape, OnnxSegmenter, Pipeline,
-    PixelFormat, Segmenter,
+    Background, BackgroundImage, Error, Frame, Level, ModelShape, Pipeline, PixelFormat, Segmenter,
 };
 
 const WIDTH: u32 = 1280;
@@ -22,10 +28,48 @@ const HEIGHT: u32 = 720;
 const FRAMES: usize = 300;
 const WARMUP: usize = 20;
 
-/// Wraps a segmenter and adds up the time spent in it.
+/// Counts allocations on every thread (RTen allocates on its own threads) while switched on.
+struct Counting;
+
+static COUNTING: AtomicBool = AtomicBool::new(false);
+static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+static BYTES: AtomicUsize = AtomicUsize::new(0);
+
+// SAFETY: every call is forwarded unchanged to the system allocator; the counters are atomics,
+// which do not allocate.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if COUNTING.load(Ordering::Relaxed) {
+            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            BYTES.fetch_add(layout.size(), Ordering::Relaxed);
+        }
+        // SAFETY: same contract as the caller's.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: same contract as the caller's.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if COUNTING.load(Ordering::Relaxed) {
+            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            BYTES.fetch_add(new_size, Ordering::Relaxed);
+        }
+        // SAFETY: same contract as the caller's.
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// Wraps a segmenter and adds up the time spent in it and the allocations it makes.
 struct Timed<'a> {
-    inner: &'a mut OnnxSegmenter,
+    inner: &'a mut dyn Segmenter,
     spent: Duration,
+    runs: usize,
 }
 
 impl Segmenter for Timed<'_> {
@@ -34,9 +78,12 @@ impl Segmenter for Timed<'_> {
     }
 
     fn segment(&mut self, rgb: &[f32], timestamp: Duration, mask: &mut [f32]) -> Result<(), Error> {
+        COUNTING.store(true, Ordering::Relaxed);
         let start = Instant::now();
         let result = self.inner.segment(rgb, timestamp, mask);
         self.spent += start.elapsed();
+        COUNTING.store(false, Ordering::Relaxed);
+        self.runs += 1;
         result
     }
 }
@@ -94,8 +141,46 @@ fn to_nv12(rgba: &image::RgbaImage) -> Vec<u8> {
     nv12
 }
 
+type Models = (Box<dyn Segmenter>, Box<dyn Segmenter>);
+type Loader = Box<dyn Fn() -> Result<Models, Error>>;
+
+/// The backends built in, each with a function that loads both models.
+fn backends() -> Vec<(&'static str, Loader)> {
+    let mut backends: Vec<(&'static str, Loader)> = Vec::new();
+    #[cfg(feature = "onnx")]
+    backends.push((
+        "ONNX Runtime, 1 thread",
+        Box::new(|| {
+            bgmatte::availability()?;
+            Ok((
+                Box::new(bgmatte::OnnxSegmenter::new(ModelShape::Square)?) as Box<dyn Segmenter>,
+                Box::new(bgmatte::OnnxSegmenter::new(ModelShape::Landscape)?) as Box<dyn Segmenter>,
+            ))
+        }),
+    ));
+    #[cfg(feature = "rten")]
+    backends.push((
+        "RTen",
+        Box::new(|| {
+            let pool = bgmatte::RtenThreadPool::default();
+            Ok((
+                Box::new(bgmatte::RtenSegmenter::new(ModelShape::Square, &pool)?)
+                    as Box<dyn Segmenter>,
+                Box::new(bgmatte::RtenSegmenter::new(ModelShape::Landscape, &pool)?)
+                    as Box<dyn Segmenter>,
+            ))
+        }),
+    ));
+    backends
+}
+
+#[cfg(not(any(feature = "onnx", feature = "rten")))]
+fn main() {
+    eprintln!("Build with the feature onnx or rten (or both) to measure the bundled models.");
+}
+
+#[cfg(any(feature = "onnx", feature = "rten"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    bgmatte::availability()?;
     let rgba = picture(std::env::args().nth(1).as_deref())?;
     let nv12 = to_nv12(&rgba);
     let image = Background::Image(Arc::new(BackgroundImage::from_rgb(
@@ -104,8 +189,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }),
     )));
     let blur = Background::Blur { strength: 50 };
-    let mut square = OnnxSegmenter::new(ModelShape::Square)?;
-    let mut landscape = OnnxSegmenter::new(ModelShape::Landscape)?;
     let cases = [
         ("Full, blur", Level::Full, blur.clone(), PixelFormat::Nv12),
         ("Full, image", Level::Full, image.clone(), PixelFormat::Nv12),
@@ -114,46 +197,67 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("Full, blur, RGBA", Level::Full, blur, PixelFormat::Rgba),
     ];
     println!("{FRAMES} frames of {WIDTH}x{HEIGHT} per case (after {WARMUP} warm-up frames)");
-    for (name, level, background, format) in cases {
-        let segmenter = match level {
-            Level::Full => &mut square,
-            Level::Light => &mut landscape,
-        };
-        let mut timed = Timed {
-            inner: segmenter,
-            spent: Duration::ZERO,
-        };
-        let mut pipeline = Pipeline::new(WIDTH, HEIGHT, background)?;
-        pipeline.set_level(level);
-        let source: &[u8] = match format {
-            PixelFormat::Nv12 => &nv12,
-            _ => &rgba,
-        };
-        let mut frame = source.to_vec();
-        let mut times = Vec::with_capacity(FRAMES);
-        for i in 0..WARMUP + FRAMES {
-            if i == WARMUP {
-                timed.spent = Duration::ZERO;
+    for (backend, load) in backends() {
+        let start = Instant::now();
+        let (mut square, mut landscape) = match load() {
+            Ok(models) => models,
+            Err(err) => {
+                println!("\n{backend}: skipped ({err})");
+                continue;
             }
-            frame.copy_from_slice(source);
-            // 30 fps timestamps, so Light runs its model on every second frame.
-            let timestamp = Duration::from_secs_f64(i as f64 / 30.0);
-            let start = Instant::now();
-            pipeline.process(
-                Frame::new(&mut frame, WIDTH, HEIGHT, format),
-                timestamp,
-                &mut timed,
-            )?;
-            if i >= WARMUP {
-                times.push(start.elapsed());
+        };
+        let init_ms = start.elapsed().as_secs_f64() * 1000.0;
+        println!("\n{backend}: both models loaded in {init_ms:.2} ms");
+        for (name, level, background, format) in cases.clone() {
+            let segmenter: &mut dyn Segmenter = match level {
+                Level::Full => square.as_mut(),
+                Level::Light => landscape.as_mut(),
+            };
+            let mut timed = Timed {
+                inner: segmenter,
+                spent: Duration::ZERO,
+                runs: 0,
+            };
+            let mut pipeline = Pipeline::new(WIDTH, HEIGHT, background)?;
+            pipeline.set_level(level);
+            let source: &[u8] = match format {
+                PixelFormat::Nv12 => &nv12,
+                _ => &rgba,
+            };
+            let mut frame = source.to_vec();
+            let mut times = Vec::with_capacity(FRAMES);
+            for i in 0..WARMUP + FRAMES {
+                if i == WARMUP {
+                    timed.spent = Duration::ZERO;
+                    timed.runs = 0;
+                    ALLOCATIONS.store(0, Ordering::Relaxed);
+                    BYTES.store(0, Ordering::Relaxed);
+                }
+                frame.copy_from_slice(source);
+                // 30 fps timestamps, so Light runs its model on every second frame.
+                let timestamp = Duration::from_secs_f64(i as f64 / 30.0);
+                let start = Instant::now();
+                pipeline.process(
+                    Frame::new(&mut frame, WIDTH, HEIGHT, format),
+                    timestamp,
+                    &mut timed,
+                )?;
+                if i >= WARMUP {
+                    times.push(start.elapsed());
+                }
             }
+            let model_ms = timed.spent.as_secs_f64() * 1000.0 / FRAMES as f64;
+            let runs = timed.runs.max(1);
+            let inference_ms = timed.spent.as_secs_f64() * 1000.0 / runs as f64;
+            let allocations = ALLOCATIONS.load(Ordering::Relaxed) / runs;
+            let kib = BYTES.load(Ordering::Relaxed) / runs / 1024;
+            let median = percentile(&mut times, 0.5);
+            let p90 = percentile(&mut times, 0.9);
+            println!(
+                "{name:<17} median {median:6.2} ms   p90 {p90:6.2} ms   model {model_ms:5.2} ms/frame \
+                 ({inference_ms:5.2} ms/inference, {allocations} allocations, {kib} KiB)"
+            );
         }
-        let model_ms = timed.spent.as_secs_f64() * 1000.0 / FRAMES as f64;
-        let median = percentile(&mut times, 0.5);
-        let p90 = percentile(&mut times, 0.9);
-        println!(
-            "{name:<17} median {median:6.2} ms   p90 {p90:6.2} ms   model {model_ms:5.2} ms/frame"
-        );
     }
     Ok(())
 }

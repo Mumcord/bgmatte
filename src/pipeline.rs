@@ -133,7 +133,9 @@ struct Rows {
 ///
 /// It keeps history between frames (for temporal smoothing), so feed it the frames of one
 /// camera in order. All buffers are allocated up front; [`process`](Self::process) allocates
-/// nothing, except once on the first frame of a new model shape or of an RGB(A) format.
+/// nothing, except once on the first frame of a new model shape or of an RGB(A) format. What
+/// the [`Segmenter`] does is up to it: `OnnxSegmenter` reuses its
+/// buffers, an `RtenSegmenter` allocates during each inference.
 pub struct Pipeline {
     width: usize,
     height: usize,

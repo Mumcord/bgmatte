@@ -37,6 +37,49 @@ impl Config {
     }
 }
 
+/// The inference engine that runs the bundled models in [`Effects`].
+///
+/// Which variants exist depends on the Cargo features `onnx` and `rten`.
+#[cfg(any(feature = "onnx", feature = "rten"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Backend {
+    /// ONNX Runtime on one CPU thread ([`OnnxSegmenter`](crate::OnnxSegmenter)), loaded at run
+    /// time from a library the application provides. Needs the feature `onnx`.
+    #[cfg(feature = "onnx")]
+    OnnxRuntime,
+    /// RTen, pure Rust ([`RtenSegmenter`](crate::RtenSegmenter)), on a pool of `threads`
+    /// threads owned by the effect. Needs the feature `rten`.
+    #[cfg(feature = "rten")]
+    Rten {
+        /// Threads in the pool; [`Backend::rten`] uses
+        /// [`RtenThreadPool::default_threads`](crate::RtenThreadPool::default_threads).
+        threads: std::num::NonZeroUsize,
+    },
+}
+
+#[cfg(any(feature = "onnx", feature = "rten"))]
+impl Backend {
+    /// RTen with the default thread count (the CPU threads available, at most 4).
+    #[cfg(feature = "rten")]
+    pub fn rten() -> Self {
+        Self::Rten {
+            threads: crate::RtenThreadPool::default_threads(),
+        }
+    }
+}
+
+#[cfg(any(feature = "onnx", feature = "rten"))]
+impl Default for Backend {
+    /// ONNX Runtime with the feature `onnx`, otherwise RTen with the default thread count.
+    fn default() -> Self {
+        #[cfg(feature = "onnx")]
+        return Self::OnnxRuntime;
+        #[cfg(not(feature = "onnx"))]
+        return Self::rten();
+    }
+}
+
 /// What the effect is doing, for example to show next to a camera preview.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stats {
@@ -59,11 +102,13 @@ pub struct Stats {
 /// Creates the models when they are first needed, follows the [`Quality`] setting with a
 /// [`LevelController`], and makes a new [`Pipeline`] when the frame size or the
 /// [`YuvEncoding`] changes. Processing
-/// a frame allocates nothing once both are set up.
+/// a frame allocates nothing once both are set up, apart from what the segmenter does (RTen
+/// allocates during each inference, see `RtenSegmenter`).
 ///
-/// It runs on the caller's thread. A camera pipeline usually runs it on a thread of its own
-/// between capture and encoder, and drops frames that arrive while one is still being
-/// processed.
+/// It runs on the caller's thread; with the RTen backend the model itself runs on the
+/// effect's own thread pool while the caller waits. A camera pipeline usually runs it on a
+/// thread of its own between capture and encoder, and drops frames that arrive while one is
+/// still being processed.
 pub struct Effects {
     fps: u32,
     quality: Quality,
@@ -92,14 +137,44 @@ impl std::fmt::Debug for Effects {
 }
 
 impl Effects {
-    /// The effect with the bundled models ([`OnnxSegmenter`](crate::OnnxSegmenter)). ONNX
-    /// Runtime is loaded when the first frame needs a model (see
-    /// [`init_runtime`](crate::init_runtime)). Needs the feature `onnx`.
-    #[cfg(feature = "onnx")]
+    /// The effect with the bundled models, run by the default [`Backend`]: ONNX Runtime with
+    /// the feature `onnx`, otherwise RTen with the feature `rten`. ONNX Runtime is loaded when
+    /// the first frame needs a model (see [`init_runtime`]). Needs the
+    /// feature `onnx` or `rten`.
+    #[cfg_attr(
+        feature = "onnx",
+        doc = "",
+        doc = "[`init_runtime`]: crate::init_runtime"
+    )]
+    #[cfg_attr(
+        not(feature = "onnx"),
+        doc = "",
+        doc = "[`init_runtime`]: https://docs.rs/bgmatte/latest/bgmatte/fn.init_runtime.html"
+    )]
+    #[cfg(any(feature = "onnx", feature = "rten"))]
     pub fn new(config: Config) -> Self {
-        Self::with_segmenters(config, |shape| {
-            Ok(Box::new(crate::OnnxSegmenter::new(shape)?) as Box<dyn Segmenter>)
-        })
+        Self::with_backend(config, Backend::default())
+    }
+
+    /// The effect with the bundled models, run by `backend`. Use it to pick RTen when both
+    /// features are on, or to set RTen's thread count.
+    #[cfg(any(feature = "onnx", feature = "rten"))]
+    pub fn with_backend(config: Config, backend: Backend) -> Self {
+        match backend {
+            #[cfg(feature = "onnx")]
+            Backend::OnnxRuntime => Self::with_segmenters(config, |shape| {
+                Ok(Box::new(crate::OnnxSegmenter::new(shape)?) as Box<dyn Segmenter>)
+            }),
+            #[cfg(feature = "rten")]
+            Backend::Rten { threads } => {
+                // One pool for both models, started when the first model is needed.
+                let mut pool: Option<crate::RtenThreadPool> = None;
+                Self::with_segmenters(config, move |shape| {
+                    let pool = pool.get_or_insert_with(|| crate::RtenThreadPool::new(threads));
+                    Ok(Box::new(crate::RtenSegmenter::new(shape, pool)?) as Box<dyn Segmenter>)
+                })
+            }
+        }
     }
 
     /// The effect with segmenters made by `segmenters`, called once per [`ModelShape`] when
