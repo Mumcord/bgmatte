@@ -54,7 +54,7 @@ fn use_beach(effects: &mut Effects) -> Result<(), bgmatte::Error> {
 }
 ```
 
-`Effects::set_background`, `set_quality` and `set_on_battery` change the effect while frames keep coming. `Effects::stats` reports the running level, the load, the median time per frame, whether the machine is too busy for 15 fps, and why the effect is off if ONNX Runtime is missing.
+`Effects::set_background`, `set_quality`, `set_on_battery` and `set_encoding` change the effect while frames keep coming; `Effects::reset_history` starts the temporal smoothing afresh after a discontinuity such as a camera switch. `Effects::stats` reports the running level, the load, the median time per frame, whether the machine is too busy for 15 fps, and why the effect is off if ONNX Runtime is missing.
 
 Two examples in `examples/` show complete programs. Both need ONNX Runtime (`ORT_DYLIB_PATH`):
 
@@ -88,7 +88,22 @@ bgmatte = { version = "0.3", default-features = false }
 
 Rows must be tightly packed. Both sides must be at least 64 pixels and divisible by 8. Pixels the effect does not change (the person) keep their exact values in every format.
 
-NV12 frames in BT.709 or in full range don't need converting: make the pipeline with `Pipeline::with_encoding(width, height, background, YuvEncoding::Bt709Limited)` (or `Bt601Full`, `Bt709Full`). The effect then works on the frame's own planes, the model gets the right RGB and background images are encoded with the same matrix and range. Transfer function and colour primaries are not converted. `Pipeline::new` and `Effects` use BT.601 limited range.
+NV12 frames in BT.709 or in full range don't need converting: tell `Effects` the encoding once the camera format is known, and again when it changes (for example after a camera switch):
+
+```rust
+use bgmatte::{Effects, YuvEncoding};
+
+fn camera_negotiated(effects: &mut Effects, bt709: bool, full_range: bool) {
+    effects.set_encoding(match (bt709, full_range) {
+        (false, false) => YuvEncoding::Bt601Limited,
+        (false, true) => YuvEncoding::Bt601Full,
+        (true, false) => YuvEncoding::Bt709Limited,
+        (true, true) => YuvEncoding::Bt709Full,
+    });
+}
+```
+
+The effect then works on the frame's own planes, the model gets the right RGB and background images are encoded with the same matrix and range. A new encoding takes effect with the next frame and starts the temporal history afresh. Transfer function and colour primaries are not converted. Without `set_encoding`, frames are read as BT.601 limited range. Using the `Pipeline` directly, make it with `Pipeline::with_encoding(width, height, background, encoding)`; `Pipeline::new` uses BT.601 limited range.
 
 Feed the frames of one camera in order with their capture timestamps: the temporal smoothing keeps history from frame to frame, and the light level runs the model at 15 fps and reuses its mask in between.
 
