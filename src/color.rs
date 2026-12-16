@@ -11,7 +11,8 @@
 /// Y = 235, the chroma at 16..=240; full range ("PC" or "JPEG" range) uses 0..=255. Most
 /// webcams deliver BT.601 limited range at small sizes; HD cameras and encoders often
 /// negotiate BT.709. Pick what the frames carry, so the model sees the right colours and
-/// background images keep theirs.
+/// background images keep theirs: with [`Effects::set_encoding`](crate::Effects::set_encoding)
+/// or [`Pipeline::with_encoding`](crate::Pipeline::with_encoding).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum YuvEncoding {

@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::Error;
 use crate::background::Background;
+use crate::color::YuvEncoding;
 use crate::frame::Frame;
 use crate::level::{Level, LevelController, Load, Quality};
 use crate::pipeline::Pipeline;
@@ -56,7 +57,8 @@ pub struct Stats {
 /// The background effect for one camera, frame in, frame out.
 ///
 /// Creates the models when they are first needed, follows the [`Quality`] setting with a
-/// [`LevelController`], and makes a new [`Pipeline`] when the frame size changes. Processing
+/// [`LevelController`], and makes a new [`Pipeline`] when the frame size or the
+/// [`YuvEncoding`] changes. Processing
 /// a frame allocates nothing once both are set up.
 ///
 /// It runs on the caller's thread. A camera pipeline usually runs it on a thread of its own
@@ -67,6 +69,7 @@ pub struct Effects {
     quality: Quality,
     background: Background,
     on_battery: bool,
+    encoding: YuvEncoding,
     controller: LevelController,
     pipeline: Option<Pipeline>,
     full: Option<Box<dyn Segmenter>>,
@@ -81,6 +84,7 @@ impl std::fmt::Debug for Effects {
         f.debug_struct("Effects")
             .field("quality", &self.quality)
             .field("background", &self.background)
+            .field("encoding", &self.encoding)
             .field("controller", &self.controller)
             .field("unavailable", &self.unavailable)
             .finish_non_exhaustive()
@@ -111,6 +115,7 @@ impl Effects {
             quality: config.quality,
             background: config.background,
             on_battery: config.on_battery,
+            encoding: YuvEncoding::Bt601Limited,
             controller: LevelController::new(config.quality, config.fps, config.on_battery),
             pipeline: None,
             full: None,
@@ -142,6 +147,32 @@ impl Effects {
         self.on_battery = on_battery;
     }
 
+    /// How NV12 frames encode their colours; [`YuvEncoding::Bt601Limited`] until
+    /// [`set_encoding`](Self::set_encoding) is called.
+    pub fn encoding(&self) -> YuvEncoding {
+        self.encoding
+    }
+
+    /// Tells the effect how the following NV12 frames encode their colours, for example once
+    /// the camera format is negotiated or after a camera switch. The model input, the
+    /// background image and the conversion of RGB(A) frames then use this matrix and range
+    /// (see [`Pipeline::with_encoding`]).
+    ///
+    /// A different encoding makes a new pipeline with the next frame, which also starts the
+    /// temporal history afresh; the same encoding again changes nothing.
+    pub fn set_encoding(&mut self, encoding: YuvEncoding) {
+        self.encoding = encoding;
+    }
+
+    /// Discards the temporal smoothing and runs the model on the next frame, for
+    /// discontinuities such as a camera switch or a jump in the timestamps (see
+    /// [`Pipeline::reset_history`]). Level, background and encoding stay.
+    pub fn reset_history(&mut self) {
+        if let Some(pipeline) = &mut self.pipeline {
+            pipeline.reset_history();
+        }
+    }
+
     /// Applies the effect to `frame` in place. `timestamp` is the frame's capture time.
     ///
     /// With [`Background::None`], or once ONNX Runtime turned out to be unavailable, frames
@@ -161,9 +192,16 @@ impl Effects {
         let size = (frame.width(), frame.height());
         let level = self.controller.level();
         let pipeline = match &mut self.pipeline {
-            Some(pipeline) if pipeline.size() == size => pipeline,
+            Some(pipeline) if pipeline.size() == size && pipeline.encoding() == self.encoding => {
+                pipeline
+            }
             slot => {
-                let mut pipeline = Pipeline::new(size.0, size.1, self.background.clone())?;
+                let mut pipeline = Pipeline::with_encoding(
+                    size.0,
+                    size.1,
+                    self.background.clone(),
+                    self.encoding,
+                )?;
                 pipeline.set_level(level);
                 slot.insert(pipeline)
             }
