@@ -22,6 +22,16 @@ impl ModelShape {
             Self::Landscape => (256, 144),
         }
     }
+
+    /// The bundled ONNX file: square 256×256 for the full level, landscape 256×144 for the
+    /// light level.
+    #[cfg(any(feature = "onnx", feature = "rten"))]
+    pub(crate) fn model(self) -> &'static [u8] {
+        match self {
+            Self::Square => include_bytes!("../models/selfie_segmenter_square.onnx"),
+            Self::Landscape => include_bytes!("../models/selfie_segmenter_landscape.onnx"),
+        }
+    }
 }
 
 /// Produces a person mask from a small picture of the frame.

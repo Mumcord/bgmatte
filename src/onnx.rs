@@ -9,11 +9,6 @@ use ort::value::TensorRef;
 use crate::Error;
 use crate::segmenter::{ModelShape, Segmenter};
 
-/// Square 256×256 model for the full level.
-static SQUARE_MODEL: &[u8] = include_bytes!("../models/selfie_segmenter_square.onnx");
-/// Landscape 256×144 model for the light level.
-static LANDSCAPE_MODEL: &[u8] = include_bytes!("../models/selfie_segmenter_landscape.onnx");
-
 /// One CPU thread for the model: next to capture and encoding, a camera should stay within
 /// about 1.5 cores, and a second thread gains little at these input sizes.
 const MODEL_THREADS: usize = 1;
@@ -42,11 +37,7 @@ impl OnnxSegmenter {
     /// created.
     pub fn new(shape: ModelShape) -> Result<Self, Error> {
         let environment = crate::runtime::environment()?;
-        let model = match shape {
-            ModelShape::Square => SQUARE_MODEL,
-            ModelShape::Landscape => LANDSCAPE_MODEL,
-        };
-        let session = build_session(model, environment).map_err(Error::Model)?;
+        let session = build_session(shape.model(), environment).map_err(Error::Model)?;
         Ok(Self { shape, session })
     }
 }

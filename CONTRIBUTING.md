@@ -15,6 +15,7 @@ Thanks for helping. Timing reports are as valuable as code: see "Support" in the
 ## Code rules
 
 - Nothing per frame may block, allocate, lock or log. `tests/no_alloc.rs` checks the allocations; keep it passing and extend it for new paths.
+  The one agreed exception is the inference inside `RtenSegmenter` (feature `rten`): RTen allocates its intermediate tensors on every run and offers no way to reuse them. `tests/rten_alloc.rs` bounds those allocations and checks that the rest of the frame stays allocation-free with RTen; raise its limits only with a reason.
 - No `unwrap` in library code; report errors through `Error` or log them.
 - Comments explain why, not what.
 - Changes to the models (`models/`) need the source, licence and checksum in `models/README.md` and `NOTICE`.

@@ -1,9 +1,10 @@
 //! Realtime background blur and background replacement for camera pictures.
 //!
-//! A person segmenter (the MediaPipe Selfie Segmenter, run by ONNX Runtime on the CPU) finds
-//! the person in each frame. The pipeline refines the mask's edges against the picture, smooths
-//! it over time and then blurs the background or replaces it with an image, in place, in the
-//! frame's own buffer. Once warmed up, processing a frame allocates nothing.
+//! A person segmenter (the MediaPipe Selfie Segmenter, run on the CPU by ONNX Runtime or by the
+//! pure-Rust engine RTen) finds the person in each frame. The pipeline refines the mask's edges
+//! against the picture, smooths it over time and then blurs the background or replaces it with
+//! an image, in place, in the frame's own buffer. Once warmed up, processing a frame allocates
+//! nothing; the one exception is the inference itself with RTen (see [`RtenSegmenter`]).
 //!
 //! # Getting started
 //!
@@ -42,7 +43,7 @@
 //! # Building blocks
 //!
 //! For more control, use the parts [`Effects`] is made of: a [`Pipeline`] per frame size, one
-//! [`Segmenter`] per [`ModelShape`] ([`OnnxSegmenter`] or your own), and a
+//! [`Segmenter`] per [`ModelShape`] ([`OnnxSegmenter`], [`RtenSegmenter`] or your own), and a
 //! [`LevelController`] that turns measured frame times into a [`Level`].
 //!
 //! # ONNX Runtime
@@ -60,18 +61,44 @@
 //!   `default-features = false` when you bring your own [`Segmenter`]: [`Pipeline`],
 //!   [`Effects::with_segmenters`], the background images and the [`LevelController`] stay, and
 //!   neither the `ort` bindings nor the bundled models are built in.
+//! - `rten`: the bundled models run by [RTen](https://github.com/robertknight/rten), a
+//!   pure-Rust inference engine ([`RtenSegmenter`], [`RtenThreadPool`]). Nothing has to be
+//!   installed or loaded at run time. It runs the models on a pool of its own threads (by
+//!   default as many as the CPU has, at most 4) and allocates during each inference. Needs
+//!   Rust 1.94. With `rten` on and `onnx` off, [`Effects::new`] uses RTen; with both on, it
+//!   uses ONNX Runtime unless you pass [`Backend::rten`] to [`Effects::with_backend`].
 //!
 #![cfg_attr(
     feature = "onnx",
-    doc = "[`Effects::new`]: Effects::new",
     doc = "[`OnnxSegmenter`]: OnnxSegmenter",
     doc = "[`init_runtime`]: init_runtime",
     doc = "[`availability`]: availability"
 )]
+#![cfg_attr(
+    feature = "rten",
+    doc = "[`RtenSegmenter`]: RtenSegmenter",
+    doc = "[`RtenThreadPool`]: RtenThreadPool",
+    doc = "[`Backend::rten`]: Backend::rten"
+)]
+#![cfg_attr(
+    any(feature = "onnx", feature = "rten"),
+    doc = "[`Effects::new`]: Effects::new",
+    doc = "[`Effects::with_backend`]: Effects::with_backend"
+)]
 // Without the feature these items don't exist here; link to the full documentation instead.
 #![cfg_attr(
-    not(feature = "onnx"),
+    not(feature = "rten"),
+    doc = "[`RtenSegmenter`]: https://docs.rs/bgmatte/latest/bgmatte/struct.RtenSegmenter.html",
+    doc = "[`RtenThreadPool`]: https://docs.rs/bgmatte/latest/bgmatte/struct.RtenThreadPool.html",
+    doc = "[`Backend::rten`]: https://docs.rs/bgmatte/latest/bgmatte/enum.Backend.html#method.rten"
+)]
+#![cfg_attr(
+    not(any(feature = "onnx", feature = "rten")),
     doc = "[`Effects::new`]: https://docs.rs/bgmatte/latest/bgmatte/struct.Effects.html#method.new",
+    doc = "[`Effects::with_backend`]: https://docs.rs/bgmatte/latest/bgmatte/struct.Effects.html#method.with_backend"
+)]
+#![cfg_attr(
+    not(feature = "onnx"),
     doc = "[`OnnxSegmenter`]: https://docs.rs/bgmatte/latest/bgmatte/struct.OnnxSegmenter.html",
     doc = "[`init_runtime`]: https://docs.rs/bgmatte/latest/bgmatte/fn.init_runtime.html",
     doc = "[`availability`]: https://docs.rs/bgmatte/latest/bgmatte/fn.availability.html"
@@ -87,18 +114,24 @@ mod level;
 mod onnx;
 mod ops;
 mod pipeline;
+#[cfg(feature = "rten")]
+mod rten_backend;
 #[cfg(feature = "onnx")]
 mod runtime;
 mod segmenter;
 
 pub use background::{Background, BackgroundImage};
 pub use color::YuvEncoding;
+#[cfg(any(feature = "onnx", feature = "rten"))]
+pub use effects::Backend;
 pub use effects::{Config, Effects, Stats};
 pub use frame::{Frame, PixelFormat};
 pub use level::{Level, LevelController, Load, Quality};
 #[cfg(feature = "onnx")]
 pub use onnx::OnnxSegmenter;
 pub use pipeline::Pipeline;
+#[cfg(feature = "rten")]
+pub use rten_backend::{RtenSegmenter, RtenThreadPool};
 #[cfg(feature = "onnx")]
 pub use runtime::{availability, init_runtime};
 pub use segmenter::{ModelShape, Segmenter};
