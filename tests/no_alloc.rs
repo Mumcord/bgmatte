@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bgmatte::{
-    Background, BackgroundImage, Frame, Level, ModelShape, Pipeline, PixelFormat, Segmenter,
-    YuvEncoding,
+    Background, BackgroundImage, Config, Effects, Frame, Level, ModelShape, Pipeline, PixelFormat,
+    Quality, Segmenter, YuvEncoding,
 };
 use common::{H, RectSegmenter, W, frame, rgba_frame};
 
@@ -101,6 +101,44 @@ fn processing_frames_does_not_allocate() {
                 let count = allocations_per_run(&mut pipeline, &mut segmenter, &mut buffer, format);
                 assert_eq!(count, 0, "{level:?} {format:?} {encoding:?}");
             }
+        }
+    }
+}
+
+#[test]
+fn effects_do_not_allocate_after_warm_up_and_after_an_encoding_change() {
+    for quality in [Quality::Best, Quality::Light] {
+        let config = Config {
+            quality,
+            ..Config::new(30, Background::Blur { strength: 70 })
+        };
+        let mut effects = Effects::with_segmenters(config, |shape| {
+            Ok(Box::new(RectSegmenter(shape)) as Box<dyn Segmenter>)
+        });
+        let mut buffer = frame();
+        let mut n = 0u32;
+        let mut run = |effects: &mut Effects| {
+            effects
+                .process(
+                    Frame::nv12(&mut buffer, W as u32, H as u32),
+                    Duration::from_millis(33) * n,
+                )
+                .expect("process");
+            n += 1;
+        };
+        for encoding in [YuvEncoding::Bt709Limited, YuvEncoding::Bt601Full] {
+            effects.set_encoding(encoding);
+            for _ in 0..3 {
+                run(&mut effects);
+            }
+            COUNT.with(|c| c.set(Some(0)));
+            for _ in 0..10 {
+                run(&mut effects);
+            }
+            effects.reset_history();
+            run(&mut effects);
+            let count = COUNT.with(|c| c.replace(None)).unwrap_or_default();
+            assert_eq!(count, 0, "{quality:?} {encoding:?}");
         }
     }
 }

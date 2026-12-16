@@ -4,6 +4,11 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- `Effects::set_encoding` and `Effects::encoding` for NV12 frames in BT.709 or full range: set the `YuvEncoding` once the camera format is known and again when it changes. A new encoding takes effect with the next frame and starts the temporal history afresh; without it, `Effects` stays BT.601 limited range (#12).
+- `Effects::reset_history` clears the temporal smoothing after discontinuities such as a camera switch, like `Pipeline::reset_history`.
+
 ## [0.3.0] - 2026-12-16
 
 ### Added
