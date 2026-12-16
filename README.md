@@ -2,15 +2,15 @@
 
 Realtime background blur and background replacement for camera pictures in Rust.
 
-- **Person segmentation** with the MediaPipe Selfie Segmenter, run by ONNX Runtime on the CPU. Both models are bundled; nothing is downloaded at build or run time.
+- **Person segmentation** with the MediaPipe Selfie Segmenter, run on the CPU by ONNX Runtime or, with the feature `rten`, by the pure-Rust engine [RTen](https://github.com/robertknight/rten). Both models are bundled; nothing is downloaded at build or run time.
 - **Clean edges:** a guided filter snaps the mask to hair and shoulders in the full-resolution picture, and motion-weighted temporal smoothing removes flicker without ghosting.
 - **Effects:** background blur (adjustable strength) and background images, with a light wrap that lets the background's colour touch the person's edge.
 - **Quality levels** Auto, Best and Light. Auto measures what the machine can do and steps down when it falls behind or runs on battery.
-- **Frame in, frame out:** NV12 (in place, no conversion), RGB or RGBA. Once warmed up, processing a frame allocates nothing.
+- **Frame in, frame out:** NV12 (in place, no conversion), RGB or RGBA. Once warmed up, processing a frame allocates nothing (with RTen, the inference itself does, see [RTen](#rten-pure-rust)).
 
 About 8 ms per 720p frame at the full level and under 5 ms at the light level on one CPU core (see [Performance](#performance)).
 
-Licence: `MIT OR Apache-2.0`. Minimum Rust version: 1.92.
+Licence: `MIT OR Apache-2.0`. Minimum Rust version: 1.92 (1.94 with the feature `rten`).
 
 > **Status: 0.4, best effort.** Extracted from [Mumcord](https://github.com/Mumcord/mumcord), where it runs in camera calls. It was measured on few machines; reports are welcome, see [Support](#support).
 
@@ -21,7 +21,7 @@ Licence: `MIT OR Apache-2.0`. Minimum Rust version: 1.92.
 bgmatte = "0.4"
 ```
 
-bgmatte needs ONNX Runtime at run time, see [ONNX Runtime](#onnx-runtime). Blur the background of every camera frame:
+bgmatte needs ONNX Runtime at run time, see [ONNX Runtime](#onnx-runtime), or the feature `rten` instead, see [RTen](#rten-pure-rust). Blur the background of every camera frame:
 
 ```rust
 use std::time::Duration;
@@ -56,16 +56,16 @@ fn use_beach(effects: &mut Effects) -> Result<(), bgmatte::Error> {
 
 `Effects::set_background`, `set_quality`, `set_on_battery` and `set_encoding` change the effect while frames keep coming; `Effects::reset_history` starts the temporal smoothing afresh after a discontinuity such as a camera switch. `Effects::stats` reports the running level, the load, the median time per frame, whether the machine is too busy for 15 fps, and why the effect is off if ONNX Runtime is missing.
 
-Two examples in `examples/` show complete programs. Both need ONNX Runtime (`ORT_DYLIB_PATH`):
+Two examples in `examples/` show complete programs:
 
-- `cargo run --release --example replace_background -- photo.jpg out.png blur=80` blurs the background of a photo; pass an image file instead of `blur=80` to replace it.
-- `cargo run --release --example bench -- [photo]` measures the time per 720p frame for each level and background.
+- `cargo run --release --example replace_background -- photo.jpg out.png blur=80` blurs the background of a photo; pass an image file instead of `blur=80` to replace it. Needs ONNX Runtime (`ORT_DYLIB_PATH`).
+- `cargo run --release --example bench --features rten -- [photo]` measures the time per 720p frame for each level and background, with every backend that is built in (ONNX Runtime when `ORT_DYLIB_PATH` points at it, and RTen), and the allocations per inference.
 
 The API documentation (`cargo doc --open`) covers the rest.
 
 ### Building blocks
 
-`Effects` is made of parts you can use directly: a `Pipeline` per frame size that does the work on one frame, a `Segmenter` per `ModelShape` (`OnnxSegmenter`, or your own implementation, for example a recorded mask in tests), and a `LevelController` that turns measured frame times into a `Level`. `Effects::with_segmenters` keeps the level logic but takes your segmenters.
+`Effects` is made of parts you can use directly: a `Pipeline` per frame size that does the work on one frame, a `Segmenter` per `ModelShape` (`OnnxSegmenter`, `RtenSegmenter`, or your own implementation, for example a recorded mask in tests), and a `LevelController` that turns measured frame times into a `Level`. `Effects::with_segmenters` keeps the level logic but takes your segmenters.
 
 ### Without ONNX Runtime
 
@@ -76,7 +76,23 @@ The bundled models sit behind the Cargo feature `onnx`, which is on by default. 
 bgmatte = { version = "0.4", default-features = false }
 ```
 
-`Pipeline`, `Effects::with_segmenters`, `Segmenter`, `ModelShape`, `Background` and `BackgroundImage`, frames and the quality controller (`Quality`, `Level`, `LevelController`) stay. `OnnxSegmenter`, `Effects::new`, `init_runtime` and `availability` go away, and neither the `ort` bindings nor the two bundled models (about 0.9 MB) are built in. The examples need the feature.
+`Pipeline`, `Effects::with_segmenters`, `Segmenter`, `ModelShape`, `Background` and `BackgroundImage`, frames and the quality controller (`Quality`, `Level`, `LevelController`) stay. `OnnxSegmenter`, `init_runtime` and `availability` go away, and the `ort` bindings are not built in. Without `rten` either, `Effects::new` and `Backend` go away too and the two bundled models (about 0.9 MB) are left out.
+
+### RTen (pure Rust)
+
+The feature `rten` runs the same two bundled models with [RTen](https://github.com/robertknight/rten) 0.28, an inference engine written in Rust (`MIT OR Apache-2.0`). Nothing has to be installed, shipped or loaded at run time, so the effect is always available. It needs Rust 1.94.
+
+```toml
+[dependencies]
+bgmatte = { version = "0.4", default-features = false, features = ["rten"] }
+```
+
+- **Which engine `Effects` uses:** with `rten` on and `onnx` off, `Effects::new` uses RTen. With both on, `Effects::new` uses ONNX Runtime; choose RTen with `Effects::with_backend(config, Backend::rten())`.
+- **Threads:** the models run on a pool of threads owned by the effect (`rten-0`, `rten-1`, …), never on the caller's thread and never on a pool shared with other work; the caller waits for the result. The default is as many threads as the CPU has, at most 4. Pick another number with `Backend::Rten { threads }`, or share an `RtenThreadPool` between your own `RtenSegmenter`s.
+- **Allocation:** RTen 0.28 allocates the model's intermediate tensors and its output on every inference and frees them before the inference returns; nothing is kept between frames. Measured on Linux x86-64: about 400 allocations, 4.2 MiB in total for the square model and 2.4 MiB for the landscape model, per inference. The rest of the frame still allocates nothing. The bench example prints the numbers for your machine.
+- **Same masks:** RTen's masks differ from ONNX Runtime's by at most 3.5e-5 (on a 0 to 1 scale) on the test pictures; CI checks both models against a tolerance of 1e-4.
+
+The examples and the bench need ONNX Runtime or `rten`.
 
 ## Frames
 
@@ -143,7 +159,7 @@ The model card ([PDF](https://storage.googleapis.com/mediapipe-assets/Model%20Ca
 
 ## Performance
 
-Median time per 1280×720 frame from `cargo run --release --example bench` on an AMD Ryzen 7 5800X3D (one core for the model), with ONNX Runtime 1.23.2 on Linux:
+Median time per 1280×720 frame from `cargo run --release --example bench --features rten` on an AMD Ryzen 7 5800X3D, with ONNX Runtime 1.23.2 (one thread for the model) on Linux:
 
 | Case | Median | Model share |
 | --- | --- | --- |
@@ -153,11 +169,14 @@ Median time per 1280×720 frame from `cargo run --release --example bench` on an
 | Light level, image | 2.9 ms | 0.8 ms |
 | Full level, blur, RGBA frame | 16.3 ms | 3.5 ms |
 
+The same with RTen 0.28 on 4 threads: model share 3.6 ms at the full level and 1.3 ms per frame (2.5 ms per inference, every second frame) at the light level, frames 9.0 ms (full, blur), 6.8 ms (full, image), 6.1 ms (light, blur) and 3.8 ms (light, image). Loading both models takes about 3 ms with RTen and 30 to 45 ms with ONNX Runtime. On one thread RTen needs about 10 ms per full-level inference, so ONNX Runtime is the lighter choice per core; RTen spares you shipping a 21 MB native library.
+
 Most work happens at quarter resolution; only the final blend touches every pixel. RGB and RGBA frames cost more than NV12 because of the colour conversion in both directions.
 
 ## Limits
 
 - CPU only. GPU execution providers of ONNX Runtime are not used yet.
+- With RTen, each inference allocates (see [RTen](#rten-pure-rust)).
 - Made for video calls: one or two people near the camera. Several people far from the camera, or no person at all, give weak masks.
 - Frame sides must be divisible by 8; rows can't have padding.
 - RGB and RGBA frames take about twice the time of NV12.
@@ -181,3 +200,4 @@ The bundled models keep their own licence:
 | Component | Licence |
 | --- | --- |
 | MediaPipe Selfie Segmenter models (`models/`) | Apache-2.0 |
+| RTen (feature `rten`) | MIT OR Apache-2.0 |

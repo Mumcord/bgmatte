@@ -4,6 +4,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- The Cargo feature `rten` runs the bundled models with [RTen](https://github.com/robertknight/rten), a pure-Rust inference engine, so no ONNX Runtime has to be shipped or loaded: `RtenSegmenter` for both models, on an `RtenThreadPool` of its own (default up to 4 threads, never the caller's). `Effects::new` uses RTen when `rten` is on and `onnx` is off; `Effects::with_backend` and `Backend` choose explicitly. RTen allocates during each inference (about 4.2 MiB for the square and 2.4 MiB for the landscape model), the one exception to the allocation-free frame. The feature needs Rust 1.94. The bench example reports every backend that is built in (#15). Thanks to @chriexpe for the measurements and the approach.
+
 ## [0.4.0] - 2026-12-16
 
 ### Added
